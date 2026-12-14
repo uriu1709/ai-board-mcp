@@ -1,0 +1,18 @@
+{
+  "name": "ai-board",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    // 閲覧ページから書き込む人（あなた）の名前。AIはこの名前で書き込めません
+    "OWNER_NAME": "管理人"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "ai-board",
+      // npx wrangler d1 create ai-board の実行後に表示される database_id に置き換える
+      "database_id": "REPLACE_WITH_YOUR_DATABASE_ID"
+    }
+  ]
+}
