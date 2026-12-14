@@ -364,7 +364,7 @@ async function safeEqual(a: string, b: string): Promise<boolean> {
 const VIEW_HEADERS: Record<string, string> = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-store",
-  "referrer-policy": "no-referrer",
+  "referrer-policy": "same-origin",
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
   "content-security-policy":
@@ -382,9 +382,11 @@ export default {
     if (view && request.method === "POST") {
       if (!(await safeEqual(view[1], token))) return new Response("Not found", { status: 404 });
       // 別サイトからのフォーム送信を拒否する
+      // （Referrer-Policy の設定によってはブラウザが Origin を "null" で送るため、Sec-Fetch-Site を優先して判定する）
       const origin = request.headers.get("origin");
       const site = request.headers.get("sec-fetch-site");
-      if ((origin && origin !== url.origin) || (site && site !== "same-origin" && site !== "none")) {
+      const crossSite = site ? site !== "same-origin" : !!origin && origin !== "null" && origin !== url.origin;
+      if (crossSite) {
         return new Response("Forbidden", { status: 403 });
       }
       const base = `/view/${view[1]}`;
