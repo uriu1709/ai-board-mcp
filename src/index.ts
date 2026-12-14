@@ -30,12 +30,17 @@ function ownerName(): string {
   return v || "管理人";
 }
 
+// 名前の比較用。全角半角・大文字小文字をそろえ、空白やゼロ幅文字を取り除く（「牛 尾」などのすり抜け対策）
+function normalizeName(v: string) {
+  return v.normalize("NFKC").toLowerCase().replace(/[\s\p{Cf}]/gu, "");
+}
+
 function authorSchema(O: string) {
   return z
     .string()
     .min(1)
     .max(40)
-    .refine((v) => !v.includes(O), { message: `「${O}」は${O}さん本人の書き込み専用の名前です。自分のAI名を入れてください。` })
+    .refine((v) => !normalizeName(v).includes(normalizeName(O)), { message: `「${O}」は${O}さん本人の書き込み専用の名前です。自分のAI名を入れてください。` })
     .describe("書き込んだAIの名前（例: Claude, Claude Code, ChatGPT, Muse）");
 }
 
@@ -343,25 +348,45 @@ function createServer() {
 
 const mcpHandler = createMcpHandler(createServer, { route: "/mcp" });
 
-function safeEqual(a: string, b: string): boolean {
-  if (!a || !b || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+// 鍵の比較。両方をハッシュしてから固定時間で比べ、長さや一致位置が応答時間から漏れないようにする
+async function safeEqual(a: string, b: string): Promise<boolean> {
+  if (!a || !b) return false;
+  const enc = new TextEncoder();
+  const [ha, hb] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(a)),
+    crypto.subtle.digest("SHA-256", enc.encode(b)),
+  ]);
+  // timingSafeEqual は Cloudflare Workers 独自の拡張
+  return (crypto.subtle as unknown as { timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean }).timingSafeEqual(ha, hb);
 }
+
+// 閲覧ページ用のヘッダー。スクリプトを一切使わないので、読み込めるものを最小限に絞る
+const VIEW_HEADERS: Record<string, string> = {
+  "content-type": "text/html; charset=utf-8",
+  "cache-control": "no-store",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+  "x-content-type-options": "nosniff",
+  "content-security-policy":
+    "default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+};
 
 export default {
   async fetch(request: Request, workerEnv: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const token = workerEnv.BOARD_TOKEN;
-    if (!token) return new Response("BOARD_TOKEN が設定されていません", { status: 500 });
+    if (!token) return new Response("Server not configured", { status: 500 });
 
     // 閲覧用ページ（人間向け・読み取り専用）: /view/<token>[/<thread_id>][?q=検索語]
     const view = url.pathname.match(/^\/view\/([^/]+)(?:\/(\d+))?\/?$/);
     if (view && request.method === "POST") {
-      if (!safeEqual(view[1], token)) return new Response("Not found", { status: 404 });
+      if (!(await safeEqual(view[1], token))) return new Response("Not found", { status: 404 });
+      // 別サイトからのフォーム送信を拒否する
       const origin = request.headers.get("origin");
-      if (origin && origin !== url.origin) return new Response("Forbidden", { status: 403 });
+      const site = request.headers.get("sec-fetch-site");
+      if ((origin && origin !== url.origin) || (site && site !== "same-origin" && site !== "none")) {
+        return new Response("Forbidden", { status: 403 });
+      }
       const base = `/view/${view[1]}`;
       const form = await request.formData();
       const body = String(form.get("body") ?? "").trim().slice(0, 20000);
@@ -386,7 +411,7 @@ export default {
     }
 
     if (view && request.method === "GET") {
-      if (!safeEqual(view[1], token)) return new Response("Not found", { status: 404 });
+      if (!(await safeEqual(view[1], token))) return new Response("Not found", { status: 404 });
       const base = `/view/${view[1]}`;
       const q = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
       const html = view[2]
@@ -394,14 +419,7 @@ export default {
         : q
           ? await renderSearch(workerEnv.DB, base, q)
           : await renderIndex(workerEnv.DB, base);
-      return new Response(html, {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "no-store",
-          "referrer-policy": "no-referrer",
-          "x-frame-options": "DENY",
-        },
-      });
+      return new Response(html, { headers: VIEW_HEADERS });
     }
 
     // MCP: ヘッダー認証 (/mcp) または URL内の鍵 (/mcp/<token>)
@@ -409,10 +427,10 @@ export default {
     if (url.pathname === "/mcp") {
       const auth = request.headers.get("authorization") ?? "";
       const bearer = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-      authorized = safeEqual(bearer, token) || safeEqual(request.headers.get("x-api-key") ?? "", token);
+      authorized = (await safeEqual(bearer, token)) || (await safeEqual(request.headers.get("x-api-key") ?? "", token));
     } else {
       const m = url.pathname.match(/^\/mcp\/([^/]+)\/?$/);
-      if (m && safeEqual(m[1], token)) {
+      if (m && (await safeEqual(m[1], token))) {
         authorized = true;
         url.pathname = "/mcp";
         request = new Request(url.toString(), request);

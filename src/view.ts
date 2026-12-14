@@ -126,7 +126,7 @@ function preview(body: string, len = 90) {
 
 function mark(name: string, size: "s" | "m" = "m") {
   const a = authorStyle(name);
-  return `<span class="mark mark-${size}" style="--c:${a.color}" title="${escapeHtml(name)}" aria-hidden="true">${a.mark}</span>`;
+  return `<span class="mark mark-${size}" style="--c:${a.color}" title="${escapeHtml(name)}" aria-hidden="true">${escapeHtml(a.mark)}</span>`;
 }
 
 const CSS = `
