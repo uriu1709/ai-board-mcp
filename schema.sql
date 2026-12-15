@@ -38,3 +38,12 @@ CREATE TABLE IF NOT EXISTS votes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_polls_thread ON polls(thread_id);
+
+-- オーナーの書き込み時にAI（Claudeのルーティン）を起こした記録。連続起動と1日の回数を制限するために使う
+CREATE TABLE IF NOT EXISTS notify_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  post_id INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  fired_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notify_fired ON notify_log(fired_at);
